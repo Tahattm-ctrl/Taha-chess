@@ -20,6 +20,7 @@ let pingTimer = null, toastTimer = null;
 
 let audioContext = null;
 let audioStarting = null;
+let soundEnabled = false;
 
 // -------------------- SOUND SYSTEM --------------------
 
@@ -50,14 +51,58 @@ function initAudio() {
   }
 }
 
-// فعال‌سازی صدا با لمس صفحه
-document.addEventListener('pointerdown', () => {
-  initAudio();
+// -------------------- SOUND TOGGLE BUTTON --------------------
+
+const soundButton = document.createElement('button');
+
+soundButton.type = 'button';
+soundButton.textContent = '🔇 صدا خاموش';
+soundButton.setAttribute('aria-label', 'روشن یا خاموش کردن صدا');
+
+Object.assign(soundButton.style, {
+  position: 'fixed',
+  bottom: '16px',
+  left: '16px',
+  zIndex: '99999',
+  padding: '11px 16px',
+  border: '1px solid #ead9b5',
+  borderRadius: '12px',
+  background: '#18303f',
+  color: '#ffffff',
+  fontSize: '14px',
+  fontWeight: 'bold',
+  cursor: 'pointer',
+  boxShadow: '0 3px 12px #0005'
 });
 
-document.addEventListener('touchstart', () => {
-  initAudio();
-}, { passive: true });
+document.body.appendChild(soundButton);
+
+soundButton.addEventListener('click', async () => {
+  if (soundEnabled) {
+    soundEnabled = false;
+    soundButton.textContent = '🔇 صدا خاموش';
+    return;
+  }
+
+  soundButton.disabled = true;
+  soundButton.textContent = 'در حال فعال‌سازی...';
+
+  const ready = await initAudio();
+
+  soundButton.disabled = false;
+
+  if (!ready) {
+    soundButton.textContent = '⚠️ فعال‌سازی ناموفق';
+    return;
+  }
+
+  soundEnabled = true;
+  soundButton.textContent = '🔊 صدا روشن';
+
+  playTone(660, 0.15, 0, 0.06);
+});
+
+// -------------------- SOUND EFFECTS --------------------
 
 async function playTone(
   freq,
@@ -66,9 +111,11 @@ async function playTone(
   volume = 0.045,
   type = 'sine'
 ) {
+  if (!soundEnabled) return;
+
   const ready = await initAudio();
 
-  if (!ready || !audioContext) return;
+  if (!ready || !audioContext || !soundEnabled) return;
 
   try {
     const oscillator = audioContext.createOscillator();
@@ -96,6 +143,8 @@ async function playTone(
 }
 
 function playSound(kind) {
+  if (!soundEnabled) return;
+
   switch (kind) {
     case 'move':
       playTone(520, 0.075, 0, 0.04);
@@ -135,16 +184,12 @@ function handleMoveSound(previous, current) {
 
   const oldBoard = previous.board;
   const newBoard = current.board;
-
   const boardChanged = oldBoard.join('') !== newBoard.join('');
 
-  // پایان بازی با تسلیم یا مساوی، حتی بدون حرکت مهره
   if (!previous.result && current.result && !boardChanged) {
-    if (current.result.reason === 'checkmate') {
-      playSound('checkmate');
-    } else {
-      playSound('end');
-    }
+    playSound(
+      current.result.reason === 'checkmate' ? 'checkmate' : 'end'
+    );
     return;
   }
 
@@ -152,8 +197,8 @@ function handleMoveSound(previous, current) {
 
   const from = current.last.from;
   const to = current.last.to;
-
   const movedPiece = oldBoard[from];
+
   if (!movedPiece) return;
 
   const isPawn = movedPiece[1] === 'P';
@@ -248,7 +293,6 @@ function lobbyError(msg) {
 
 $('btn-create').onclick = async () => {
   lobbyError('');
-
   const t = randomToken();
 
   try {
@@ -260,7 +304,6 @@ $('btn-create').onclick = async () => {
     if (!r.ok) throw new Error();
 
     const { code: c } = await r.json();
-
     sessionStorage.setItem(tokenKey(c), t);
     enter(c);
   } catch {
@@ -361,7 +404,6 @@ function connect() {
     retry = 0;
 
     setConn(true, 'متصل');
-
     clearInterval(pingTimer);
 
     pingTimer = setInterval(() => {
@@ -430,7 +472,6 @@ function update() {
     snap.seated.b;
 
   legal = myTurn ? legalMoves(snap) : [];
-
   render();
 }
 
@@ -673,7 +714,6 @@ $('board').onclick = (e) => {
 
 function askPromo(from, to) {
   const box = $('promo-opts');
-
   box.innerHTML = '';
 
   for (const t of 'QRBN') {
@@ -761,4 +801,4 @@ if (q) {
   $('code-input').value = normCode(q);
   $('join-form').requestSubmit();
                }
-      
+    
