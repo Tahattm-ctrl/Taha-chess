@@ -17,7 +17,9 @@ const REASONS = {
 let ws = null, code = '', token = '', snap = null, legal = [], sel = null;
 let retry = 0, everOpened = false, leaving = false;
 let pingTimer = null, toastTimer = null;
+
 let audioContext = null;
+let audioStarting = null;
 
 // -------------------- SOUND SYSTEM --------------------
 
@@ -25,20 +27,48 @@ function initAudio() {
   try {
     if (!audioContext) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return;
+      if (!AudioCtx) return Promise.resolve(false);
       audioContext = new AudioCtx();
     }
 
-    if (audioContext.state === 'suspended') {
-      audioContext.resume();
+    if (audioContext.state === 'running') {
+      return Promise.resolve(true);
     }
-  } catch {}
+
+    if (!audioStarting) {
+      audioStarting = audioContext.resume()
+        .then(() => audioContext.state === 'running')
+        .catch(() => false)
+        .finally(() => {
+          audioStarting = null;
+        });
+    }
+
+    return audioStarting;
+  } catch {
+    return Promise.resolve(false);
+  }
 }
 
-document.addEventListener('pointerdown', initAudio, { once: true });
+// فعال‌سازی صدا با لمس صفحه
+document.addEventListener('pointerdown', () => {
+  initAudio();
+});
 
-function playTone(freq, duration, delay = 0, volume = 0.045, type = 'sine') {
-  if (!audioContext || audioContext.state !== 'running') return;
+document.addEventListener('touchstart', () => {
+  initAudio();
+}, { passive: true });
+
+async function playTone(
+  freq,
+  duration,
+  delay = 0,
+  volume = 0.045,
+  type = 'sine'
+) {
+  const ready = await initAudio();
+
+  if (!ready || !audioContext) return;
 
   try {
     const oscillator = audioContext.createOscillator();
@@ -57,34 +87,39 @@ function playTone(freq, duration, delay = 0, volume = 0.045, type = 'sine') {
 
     oscillator.start(start);
     oscillator.stop(start + duration + 0.02);
+
+    oscillator.onended = () => {
+      oscillator.disconnect();
+      gain.disconnect();
+    };
   } catch {}
 }
 
 function playSound(kind) {
   switch (kind) {
     case 'move':
-      playTone(520, 0.075, 0, 0.035);
+      playTone(520, 0.075, 0, 0.04);
       break;
 
     case 'capture':
-      playTone(390, 0.09, 0, 0.045, 'triangle');
-      playTone(260, 0.10, 0.055, 0.035, 'triangle');
+      playTone(390, 0.09, 0, 0.05, 'triangle');
+      playTone(260, 0.10, 0.055, 0.04, 'triangle');
       break;
 
     case 'check':
-      playTone(740, 0.12, 0, 0.045);
-      playTone(620, 0.13, 0.12, 0.04);
+      playTone(740, 0.12, 0, 0.05);
+      playTone(620, 0.13, 0.12, 0.045);
       break;
 
     case 'checkmate':
-      playTone(520, 0.18, 0, 0.05);
+      playTone(520, 0.18, 0, 0.055);
       playTone(390, 0.20, 0.16, 0.05);
       playTone(260, 0.32, 0.34, 0.05);
       break;
 
     case 'end':
-      playTone(440, 0.16, 0, 0.04);
-      playTone(330, 0.22, 0.17, 0.04);
+      playTone(440, 0.16, 0, 0.045);
+      playTone(330, 0.22, 0.17, 0.045);
       break;
 
     case 'promote':
@@ -96,12 +131,24 @@ function playSound(kind) {
 }
 
 function handleMoveSound(previous, current) {
-  if (!previous || !current || !current.last) return;
+  if (!previous || !current) return;
 
   const oldBoard = previous.board;
   const newBoard = current.board;
 
-  if (oldBoard.join('') === newBoard.join('')) return;
+  const boardChanged = oldBoard.join('') !== newBoard.join('');
+
+  // پایان بازی با تسلیم یا مساوی، حتی بدون حرکت مهره
+  if (!previous.result && current.result && !boardChanged) {
+    if (current.result.reason === 'checkmate') {
+      playSound('checkmate');
+    } else {
+      playSound('end');
+    }
+    return;
+  }
+
+  if (!boardChanged || !current.last) return;
 
   const from = current.last.from;
   const to = current.last.to;
@@ -112,7 +159,8 @@ function handleMoveSound(previous, current) {
   const isPawn = movedPiece[1] === 'P';
   const isDiagonal = (from & 7) !== (to & 7);
 
-  const isCapture = !!oldBoard[to] ||
+  const isCapture =
+    !!oldBoard[to] ||
     (isPawn && isDiagonal && !oldBoard[to]);
 
   if (current.result?.reason === 'checkmate') {
@@ -164,15 +212,11 @@ function animateLastMove(previous, current) {
     try {
       newPiece.animate(
         [
-          {
-            transform: `translate(${dx}px, ${dy}px)`,
-          },
-          {
-            transform: 'translate(0, 0)',
-          },
+          { transform: `translate(${dx}px, ${dy}px)` },
+          { transform: 'translate(0, 0)' },
         ],
         {
-          duration: 170,
+          duration: 180,
           easing: 'cubic-bezier(0.2, 0.75, 0.25, 1)',
         }
       );
@@ -717,4 +761,3 @@ if (q) {
   $('code-input').value = normCode(q);
   $('join-form').requestSubmit();
 }
-  
