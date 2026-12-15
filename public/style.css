@@ -1,207 +1,478 @@
-import { legalMoves } from './chess.js';
 
-const $ = (id) => document.getElementById(id);
-const GLYPH = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟' };
-const glyph = (t) => GLYPH[t] + '\uFE0E';
-const NAMES = { w: 'سفید', b: 'سیاه' };
-const REASONS = {
-  checkmate: 'کیش و مات', stalemate: 'پات (مساوی)', insufficient: 'مساوی: مهره‌ی کافی برای مات وجود ندارد',
-  fifty: 'مساوی: قانون ۵۰ حرکت', repetition: 'مساوی: تکرار سه‌باره‌ی موقعیت', resign: 'تسلیم',
-};
-
-let ws = null, code = '', token = '', snap = null, legal = [], sel = null;
-let retry = 0, everOpened = false, leaving = false, pingTimer = null, toastTimer = null;
-
-const tokenKey = (c) => 'taha-chess-token-' + c;
-const randomToken = () => crypto.randomUUID();
-const normCode = (v) => v.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 5);
-
-function toast(msg) {
-  const t = $('toast'); t.textContent = msg; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 3000);
-}
-function lobbyError(msg) { $('lobby-error').textContent = msg || ''; }
-
-$('btn-create').onclick = async () => {
-  lobbyError('');
-  const t = randomToken();
-  try {
-    const r = await fetch('/api/create', { method: 'POST', body: JSON.stringify({ token: t }) });
-    if (!r.ok) throw new Error();
-    const { code: c } = await r.json();
-    sessionStorage.setItem(tokenKey(c), t);
-    enter(c);
-  } catch { lobbyError('ساخت اتاق انجام نشد. دوباره تلاش کن.'); }
-};
-
-$('join-form').onsubmit = async (e) => {
-  e.preventDefault();
-  lobbyError('');
-  const c = normCode($('code-input').value);
-  if (c.length !== 5) return lobbyError('کد اتاق ۵ حرفی است.');
-  try {
-    const r = await fetch('/api/room/' + c);
-    if (r.status === 404) return lobbyError('اتاقی با این کد پیدا نشد.');
-    if (!r.ok) throw new Error();
-    enter(c);
-  } catch { lobbyError('اتصال به سرور برقرار نشد.'); }
-};
-$('code-input').oninput = (e) => (e.target.value = normCode(e.target.value));
-
-function enter(c) {
-  code = c;
-  token = sessionStorage.getItem(tokenKey(c));
-  if (!token) { token = randomToken(); sessionStorage.setItem(tokenKey(c), token); }
-  history.replaceState(null, '', '?room=' + c);
-  $('lobby').hidden = true; $('game').hidden = false;
-  $('room-code').textContent = c;
-  leaving = false; retry = 0; everOpened = false; snap = null;
-  connect();
+:root {
+  --ink:#10202b;
+  --ink2:#18303f;
+  --line:#2a4757;
+  --text:#eef3f1;
+  --muted:#9bb2ba;
+  --sand:#f0dfbd;
+  --moss:#56877d;
+  --amber:#f2b84b;
+  --red:#e5604d;
+  --green:#58c28a;
+  --bs:min(96vw, 62vh, 560px);
 }
 
-function leave() {
-  leaving = true;
-  if (ws) ws.close();
-  clearInterval(pingTimer);
-  history.replaceState(null, '', location.pathname);
-  $('game').hidden = true; $('lobby').hidden = false;
+* {
+  box-sizing:border-box;
+  -webkit-tap-highlight-color:transparent;
 }
 
-function setConn(on, text) {
-  $('conn').className = 'conn' + (on ? ' on' : '');
-  $('conn').lastElementChild.textContent = text;
+html,body {
+  margin:0;
+  min-height:100%;
+  background:radial-gradient(
+    ellipse at 50% 0%,
+    #294b5c 0%,
+    #142d3b 50%,
+    #091923 100%
+  );
+  color:var(--text);
+  font-family:'Vazirmatn',system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;
 }
 
-function connect() {
-  setConn(false, 'در حال اتصال…');
-  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  ws = new WebSocket(`${proto}://${location.host}/ws/${code}?token=${encodeURIComponent(token)}`);
-  ws.onopen = () => {
-    everOpened = true; retry = 0; setConn(true, 'متصل');
-    clearInterval(pingTimer);
-    pingTimer = setInterval(() => ws.readyState === 1 && ws.send('ping'), 25000);
-  };
-  ws.onmessage = (e) => {
-    if (e.data === 'pong') return;
-    let d; try { d = JSON.parse(e.data); } catch { return; }
-    if (d.type === 'state') { snap = d; sel = null; update(); }
-    else if (d.type === 'error') toast(d.message);
-  };
-  ws.onclose = () => {
-    clearInterval(pingTimer);
-    if (leaving) return;
-    setConn(false, 'اتصال قطع شد');
-    if (!everOpened && retry >= 3) {
-      leave(); lobbyError('اتاق پیدا نشد یا اتصال برقرار نشد.'); return;
+body {
+  min-height:100dvh;
+  padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+[hidden] {
+  display:none!important;
+}
+
+.screen {
+  max-width:620px;
+  margin:0 auto;
+  padding:16px;
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  gap:10px;
+}
+
+#lobby {
+  min-height:100dvh;
+  justify-content:center;
+  gap:14px;
+  text-align:center;
+}
+
+.brand {
+  display:flex;
+  align-items:center;
+  gap:12px;
+  direction:ltr;
+}
+
+.brand h1 {
+  margin:0;
+  font-size:clamp(2.2rem,9vw,3.4rem);
+  font-weight:800;
+  letter-spacing:-.02em;
+}
+
+.knight {
+  font-size:clamp(3rem,12vw,4.4rem);
+  color:var(--amber);
+  line-height:1;
+  font-variant-emoji:text;
+}
+
+.tagline {
+  margin:0 0 8px;
+  color:var(--muted);
+  line-height:1.9;
+  max-width:30ch;
+}
+
+.or {
+  color:var(--muted);
+  font-size:.9rem;
+}
+
+.join {
+  display:flex;
+  gap:8px;
+  direction:ltr;
+  width:min(100%,340px);
+}
+
+.join input {
+  flex:1;
+  min-width:0;
+  padding:14px;
+  border-radius:12px;
+  border:2px solid var(--line);
+  background:var(--ink2);
+  color:var(--text);
+  font:800 1.4rem/1 ui-monospace,Menlo,Consolas,monospace;
+  text-align:center;
+  letter-spacing:.35em;
+  text-transform:uppercase;
+}
+
+.join input:focus {
+  outline:none;
+  border-color:var(--amber);
+}
+
+.error {
+  color:var(--red);
+  min-height:1.4em;
+  margin:0;
+}
+
+.btn {
+  font:600 1rem 'Vazirmatn',inherit;
+  padding:12px 18px;
+  border-radius:12px;
+  border:2px solid var(--line);
+  background:var(--ink2);
+  color:var(--text);
+  cursor:pointer;
+  transition:transform .08s,border-color .15s;
+}
+
+.btn:active {
+  transform:scale(.97);
+}
+
+.btn:hover {
+  border-color:var(--muted);
+}
+
+.btn:focus-visible,
+.sq:focus-visible,
+.chip:focus-visible {
+  outline:3px solid var(--amber);
+  outline-offset:2px;
+}
+
+.btn.primary {
+  background:var(--amber);
+  border-color:var(--amber);
+  color:#2a1d00;
+}
+
+.btn.danger {
+  border-color:var(--red);
+  color:#ffb3a8;
+}
+
+.btn.ghost {
+  background:transparent;
+}
+
+.btn.big {
+  font-size:1.2rem;
+  padding:16px 32px;
+  width:min(100%,340px);
+}
+
+.topbar {
+  width:var(--bs);
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:8px;
+}
+
+.chip {
+  font:inherit;
+  font-size:.9rem;
+  padding:6px 12px;
+  border-radius:999px;
+  border:1px solid var(--line);
+  background:var(--ink2);
+  color:var(--muted);
+  cursor:pointer;
+}
+
+.chip b {
+  color:var(--amber);
+  font:800 1rem ui-monospace,Menlo,monospace;
+  letter-spacing:.15em;
+  margin-inline-start:4px;
+}
+
+.conn {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  font-size:.85rem;
+  color:var(--muted);
+}
+
+.conn i,.dot {
+  width:10px;
+  height:10px;
+  border-radius:50%;
+  background:var(--red);
+  display:inline-block;
+  flex:none;
+}
+
+.conn.on i,.dot.on {
+  background:var(--green);
+}
+
+.player {
+  width:var(--bs);
+  display:flex;
+  align-items:center;
+  gap:10px;
+  padding:8px 12px;
+  border-radius:12px;
+  background:var(--ink2);
+  border:2px solid transparent;
+  font-weight:600;
+}
+
+.player.turn {
+  border-color:var(--amber);
+}
+
+.player .sw {
+  width:18px;
+  height:18px;
+  border-radius:5px;
+  border:2px solid #000;
+  flex:none;
+}
+
+.player .sw.w {
+  background:#fff;
+}
+
+.player .sw.b {
+  background:#15191c;
+  border-color:#6b7b83;
+}
+
+#board {
+  direction:ltr;
+  width:var(--bs);
+  height:var(--bs);
+  aspect-ratio:1;
+  display:grid;
+  grid-template-columns:repeat(8,minmax(0,1fr));
+  grid-template-rows:repeat(8,minmax(0,1fr));
+  border-radius:12px;
+  overflow:hidden;
+  box-shadow:
+    0 18px 45px rgba(0,0,0,.4),
+    0 0 0 5px #263e4b;
+  touch-action:manipulation;
+  user-select:none;
+}
+
+.sq {
+  position:relative;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  width:100%;
+  height:100%;
+  min-width:0;
+  min-height:0;
+  aspect-ratio:1;
+  border:0;
+  padding:0;
+  margin:0;
+  cursor:pointer;
+  font-size:calc(var(--bs)/8*.8);
+  line-height:1;
+  font-family:'Segoe UI Symbol','Noto Sans Symbols 2','DejaVu Sans',sans-serif;
+  background:var(--sand);
+}
+
+.sq.light {
+  background:#f0dfbd;
+}
+
+.sq.dark {
+  background:#56877d;
+}
+
+.sq.last::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  background:rgba(242,184,75,.45);
+}
+
+.sq.sel::before {
+  content:"";
+  position:absolute;
+  inset:0;
+  background:rgba(242,184,75,.75);
+}
+
+.sq.check {
+  box-shadow:inset 0 0 0 calc(var(--bs)/8*.5) rgba(229,96,77,.55);
+}
+
+.sq .p {
+  position:relative;
+  z-index:1;
+  width:100%;
+  height:100%;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  line-height:1;
+  white-space:nowrap;
+}
+
+.sq .p.w {
+  color:#fff;
+  text-shadow:
+    0 0 1px #000,
+    0 0 2px #000,
+    1px 1px 0 #000,
+    -1px -1px 0 #000,
+    1px -1px 0 #000,
+    -1px 1px 0 #000;
+}
+
+.sq .p.b {
+  color:#15191c;
+  text-shadow:0 0 2px rgba(255,255,255,.5);
+}
+
+.sq.target::after {
+  content:"";
+  position:absolute;
+  width:30%;
+  height:30%;
+  border-radius:50%;
+  background:rgba(16,32,43,.4);
+  z-index:2;
+}
+
+.sq.target.cap::after {
+  width:92%;
+  height:92%;
+  background:transparent;
+  border:calc(var(--bs)/8*.1) solid rgba(16,32,43,.4);
+}
+
+.sq .lbl {
+  position:absolute;
+  font:600 calc(var(--bs)/8*.17)/1 'Vazirmatn',sans-serif;
+  opacity:.7;
+  z-index:1;
+  color:var(--ink);
+}
+
+.sq .lbl.r {
+  top:3%;
+  left:5%;
+}
+
+.sq .lbl.f {
+  bottom:3%;
+  right:5%;
+}
+
+.status {
+  min-height:3em;
+  margin:2px 0;
+  text-align:center;
+  font-weight:600;
+  line-height:1.8;
+  width:var(--bs);
+}
+
+.status.alert {
+  color:var(--amber);
+}
+
+.actions {
+  display:flex;
+  flex-wrap:wrap;
+  gap:8px;
+  justify-content:center;
+  width:var(--bs);
+}
+
+.modal {
+  position:fixed;
+  inset:0;
+  background:rgba(5,12,18,.7);
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  z-index:10;
+}
+
+.sheet {
+  background:var(--ink2);
+  border:2px solid var(--line);
+  border-radius:16px;
+  padding:18px;
+  text-align:center;
+}
+
+.sheet p {
+  margin:0 0 12px;
+  font-weight:600;
+}
+
+#promo-opts {
+  display:flex;
+  gap:10px;
+  direction:ltr;
+}
+
+#promo-opts button {
+  font-size:2.6rem;
+  width:64px;
+  height:64px;
+  border-radius:12px;
+  border:2px solid var(--line);
+  background:var(--sand);
+  cursor:pointer;
+  line-height:1;
+}
+
+#promo-opts button.w {
+  color:#fff;
+  text-shadow:0 0 2px #000,1px 1px 0 #000,-1px -1px 0 #000;
+}
+
+#promo-opts button.b {
+  color:#15191c;
+}
+
+.toast {
+  position:fixed;
+  bottom:max(20px,env(safe-area-inset-bottom));
+  left:50%;
+  transform:translateX(-50%);
+  background:#0b1820;
+  border:2px solid var(--red);
+  padding:10px 16px;
+  border-radius:12px;
+  z-index:20;
+  max-width:90vw;
+  text-align:center;
+}
+
+@media (max-height:640px) {
+  :root {
+    --bs:min(96vw,54vh,560px);
+  }
+}
+
+@media (min-width:700px) {
+  :root {
+    --bs:min(560px,72vh);
+  }
+}
+
+@media (prefers-reduced-motion:reduce) {
+  * {
+    transition:none!important;
+  }
     }
-    setTimeout(() => { if (!leaving) connect(); }, Math.min(1000 * 2 ** retry++, 8000));
-  };
-}
-const send = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
-
-function update() {
-  const myTurn = snap.you && snap.you === snap.turn && !snap.result && snap.seated.b;
-  legal = myTurn ? legalMoves(snap) : [];
-  render();
-}
-
-function render() {
-  const s = snap, flip = s.you === 'b';
-  const targets = new Map();
-  if (sel != null) for (const m of legal) if (m.from === sel) targets.set(m.to, true);
-  const checkSq = s.check ? s.board.indexOf(s.turn + 'K') : -1;
-
-  let html = '';
-  for (let d = 0; d < 64; d++) {
-    const i = flip ? 63 - d : d, r = i >> 3, c = i & 7, p = s.board[i];
-    const cls = ['sq', (r + c) & 1 ? 'dark' : 'light'];
-    if (s.last && (s.last.from === i || s.last.to === i)) cls.push('last');
-    if (i === sel) cls.push('sel');
-    if (i === checkSq) cls.push('check');
-    if (targets.has(i)) cls.push('target', p || (s.board[sel] && s.board[sel][1] === 'P' && i === s.ep) ? 'cap' : 'x');
-    const lblR = (d & 7) === 0 ? `<span class="lbl r">${8 - r}</span>` : '';
-    const lblF = d >= 56 ? `<span class="lbl f">${'abcdefgh'[c]}</span>` : '';
-    html += `<button class="${cls.join(' ')}" data-i="${i}" role="gridcell" aria-label="${'abcdefgh'[c]}${8 - r}">${lblR}${lblF}${p ? `<span class="p ${p[0]}">${glyph(p[1])}</span>` : ''}</button>`;
-  }
-  $('board').innerHTML = html;
-
-  const bottom = s.you || 'w', top = bottom === 'w' ? 'b' : 'w';
-  fillBar('bar-top', top); fillBar('bar-bottom', bottom);
-
-  const st = $('status'); let msg = '', alert = false;
-  if (!s.you) msg = 'شما تماشاگر هستید.';
-  if (!s.seated.b) msg = 'منتظر ورود بازیکن دوم… کد اتاق را برای دوستت بفرست: ' + code;
-  else if (s.result) {
-    const r = s.result;
-    msg = r.winner ? `${REASONS[r.reason] === 'تسلیم' ? 'تسلیم' : REASONS[r.reason]}! برنده: ${NAMES[r.winner]}` : REASONS[r.reason];
-    if (s.you && r.winner) msg += r.winner === s.you ? ' — تبریک، بردی! 🎉' : ' — این دست را باختی.';
-    alert = true;
-  } else if (s.you) {
-    msg = s.you === s.turn ? 'نوبت شماست.' : 'نوبت حریف است…';
-    if (s.check) { msg += ' کیش!'; alert = true; }
-  } else msg = 'نوبت ' + NAMES[s.turn];
-  if (s.seated.b && !s.result && s.you && !s.online[s.you === 'w' ? 'b' : 'w']) msg += ' (حریف آفلاین است)';
-  st.textContent = msg; st.classList.toggle('alert', alert);
-
-  $('btn-resign').hidden = !(s.you && s.seated.b && !s.result);
-  const rb = $('btn-rematch');
-  rb.hidden = !(s.you && s.result);
-  if (s.you && s.result) {
-    const opp = s.you === 'w' ? 'b' : 'w';
-    rb.textContent = s.rematch[s.you] ? 'منتظر پاسخ حریف…' : s.rematch[opp] ? 'حریف بازی مجدد می‌خواهد — قبول' : 'بازی مجدد';
-    rb.disabled = !!s.rematch[s.you];
-  }
-}
-
-function fillBar(id, color) {
-  const el = $(id), s = snap;
-  const seated = color === 'w' ? s.seated.w : s.seated.b;
-  el.className = 'player' + (!s.result && seated && s.seated.b && s.turn === color ? ' turn' : '');
-  el.innerHTML = `<i class="dot ${s.online[color] ? 'on' : ''}"></i><i class="sw ${color}"></i><span class="pname"></span>`;
-  el.lastElementChild.textContent = seated
-    ? NAMES[color] + (s.you === color ? ' (شما)' : '') + (s.online[color] ? '' : ' — آفلاین')
-    : NAMES[color] + ' — در انتظار ورود…';
-}
-
-$('board').onclick = (e) => {
-  const b = e.target.closest('.sq'); if (!b || !snap) return;
-  const i = +b.dataset.i;
-  if (sel != null) {
-    const ms = legal.filter((m) => m.from === sel && m.to === i);
-    if (ms.length) {
-      if (ms[0].promo) return askPromo(sel, i);
-      send({ type: 'move', from: sel, to: i });
-      sel = null; return;
-    }
-  }
-  const p = snap.board[i];
-  sel = legal.some((m) => m.from === i) && p && p[0] === snap.you && i !== sel ? i : null;
-  render();
-};
-
-function askPromo(from, to) {
-  const box = $('promo-opts'); box.innerHTML = '';
-  for (const t of 'QRBN') {
-    const bt = document.createElement('button');
-    bt.className = snap.you; bt.textContent = glyph(t);
-    bt.onclick = () => { $('promo').hidden = true; send({ type: 'move', from, to, promo: t }); sel = null; };
-    box.appendChild(bt);
-  }
-  $('promo').hidden = false;
-}
-$('promo').onclick = (e) => { if (e.target.id === 'promo') { $('promo').hidden = true; sel = null; render(); } };
-
-$('btn-resign').onclick = () => { if (confirm('مطمئنی می‌خواهی تسلیم شوی؟')) send({ type: 'resign' }); };
-$('btn-rematch').onclick = () => send({ type: 'rematch' });
-$('btn-leave').onclick = leave;
-$('code-chip').onclick = async () => { try { await navigator.clipboard.writeText(code); toast('کد اتاق کپی شد'); } catch { toast(code); } };
-$('btn-share').onclick = async () => {
-  const url = `${location.origin}/?room=${code}`;
-  try {
-    if (navigator.share) await navigator.share({ title: 'Taha Chess', text: 'بیا شطرنج بازی کنیم!', url });
-    else { await navigator.clipboard.writeText(url); toast('لینک دعوت کپی شد'); }
-  } catch {}
-};
-
-const q = new URLSearchParams(location.search).get('room');
-if (q) { $('code-input').value = normCode(q); $('join-form').requestSubmit(); }
