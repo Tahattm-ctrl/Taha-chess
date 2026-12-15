@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#10202b">
+  <title>Taha Chess | شطرنج آنلاین دونفره</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>♞</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="lobby" class="screen">
+    <div class="brand"><span class="knight">♞</span><h1>Taha Chess</h1></div>
+    <p class="tagline">یک اتاق بساز، کد را برای دوستت بفرست و همین الان بازی کنید.</p>
+    <button id="btn-create" class="btn primary big">ساخت اتاق جدید</button>
+    <div class="or">یا</div>
+    <form id="join-form" class="join">
+      <input id="code-input" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="کد اتاق" inputmode="text" aria-label="کد اتاق">
+      <button class="btn" type="submit">ورود</button>
+    </form>
+    <p id="lobby-error" class="error" role="alert"></p>
+  </main>
+
+  <main id="game" class="screen" hidden>
+    <header class="topbar">
+      <button id="code-chip" class="chip" title="کپی کد اتاق">کد اتاق: <b id="room-code"></b></button>
+      <span id="conn" class="conn"><i></i><span>در حال اتصال…</span></span>
+    </header>
+
+    <section class="player" id="bar-top"><i class="dot"></i><span class="pname"></span></section>
+    <div id="board" role="grid" aria-label="صفحه شطرنج"></div>
+    <section class="player" id="bar-bottom"><i class="dot"></i><span class="pname"></span></section>
+
+    <p id="status" class="status" role="status"></p>
+
+    <footer class="actions">
+      <button id="btn-share" class="btn">دعوت دوست</button>
+      <button id="btn-rematch" class="btn primary" hidden>بازی مجدد</button>
+      <button id="btn-resign" class="btn danger" hidden>تسلیم</button>
+      <button id="btn-leave" class="btn ghost">خروج</button>
+    </footer>
+  </main>
+
+  <div id="promo" class="modal" hidden>
+    <div class="sheet"><p>مهره‌ی ترفیع را انتخاب کن</p><div id="promo-opts"></div></div>
+  </div>
+  <div id="toast" class="toast" role="alert" hidden></div>
+  <script type="module" src="app.js"></script>
+</body>
+  </html>
